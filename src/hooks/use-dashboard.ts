@@ -340,3 +340,81 @@ export async function fillOrder(params: {
   });
   return res.json();
 }
+
+export async function updateHolding(params: {
+  etfCode: string;
+  shares: number;
+  costPriceCents: number;
+  marketValueCents?: number;
+  source?: string;
+}) {
+  const res = await fetch('/api/holdings', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  return res.json();
+}
+
+export async function deleteHolding(id: string) {
+  const res = await fetch(`/api/holdings?id=${id}`, { method: 'DELETE' });
+  return res.json();
+}
+
+export async function updateMarketData(params: {
+  etfCode: string;
+  priceCents: number;
+  prevCloseCents?: number;
+  changePct?: number;
+  peTtm?: number;
+  pb?: number;
+  dividendYield?: number;
+  premiumPct?: number;
+  navPremiumPct?: number;
+  valuationPct?: number;
+  valuationMethod?: string;
+  qualityStatus?: string;
+  qualityReason?: string;
+  source?: string;
+}) {
+  const res = await fetch('/api/market-data', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  return res.json();
+}
+
+export async function explainCalculation(calculationId: string, question?: string) {
+  const res = await fetch('/api/ai-explain', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ calculationId, question }),
+  });
+  return res.json();
+}
+
+export async function runReplay(sourceCalculationId: string, strategyVersionId?: string, customParameters?: any) {
+  const res = await fetch('/api/replays', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sourceCalculationId, strategyVersionId, customParameters }),
+  });
+  return res.json();
+}
+
+export async function getWeeklyReview(calculationId?: string) {
+  const url = calculationId ? `/api/weekly-review?calculationId=${calculationId}` : '/api/weekly-review';
+  const res = await fetch(url);
+  return res.json();
+}
+
+export async function getCalculationHistory() {
+  const res = await fetch('/api/calculations');
+  return res.json();
+}
+
+export async function getReplays() {
+  const res = await fetch('/api/replays');
+  return res.json();
+}

@@ -51,6 +51,7 @@ import {
   Lock,
   PiggyBank,
   Play,
+  Plus,
   Shield,
   ShieldAlert,
   TrendingDown,
@@ -58,6 +59,7 @@ import {
   Wallet,
   XCircle,
   Zap,
+  Pencil,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
@@ -85,6 +87,10 @@ import {
   formatDateTime,
   yuanInputToCents,
 } from '@/lib/format';
+import { HoldingEditDialog } from './holding-edit-dialog';
+import { AiExplainPanel } from './ai-explain-panel';
+import { WeeklyReviewPanel } from './weekly-review-panel';
+import { CalcHistoryPanel } from './calc-history-panel';
 
 export function OverviewTab({
   data,
@@ -102,6 +108,7 @@ export function OverviewTab({
   const [rejectDialogOrder, setRejectDialogOrder] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [weeklyContribution, setWeeklyContribution] = useState('5000');
+  const [holdingEdit, setHoldingEdit] = useState<{ open: boolean; etfCode?: string; etfName?: string; shares?: number; costPriceCents?: number; marketValueCents?: number }>({ open: false });
 
   const calc = data.latestCalculation;
   const result = calc?.result;
@@ -355,10 +362,21 @@ export function OverviewTab({
                 </CardTitle>
                 <CardDescription className="mt-1">当前持仓快照与现金账户余额</CardDescription>
               </div>
-              <Badge variant="outline" className="gap-1">
-                <Lock className="h-3 w-3" />
-                快照已冻结
-              </Badge>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-8 gap-1.5"
+                  onClick={() => setHoldingEdit({ open: true })}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  新增持仓
+                </Button>
+                <Badge variant="outline" className="gap-1">
+                  <Lock className="h-3 w-3" />
+                  快照已冻结
+                </Badge>
+              </div>
             </div>
           </CardHeader>
           <CardContent>
@@ -372,6 +390,7 @@ export function OverviewTab({
                   <TableHead className="text-right">市值</TableHead>
                   <TableHead className="text-right">目标占比</TableHead>
                   <TableHead className="text-right">实际占比</TableHead>
+                  <TableHead className="text-right">操作</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -412,6 +431,24 @@ export function OverviewTab({
                             {formatRatio(actualRatio)}
                           </span>
                         </div>
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-7 px-2 text-xs gap-1"
+                          onClick={() => setHoldingEdit({
+                            open: true,
+                            etfCode: etf.code,
+                            etfName: etf.name,
+                            shares: etf.holding?.shares,
+                            costPriceCents: etf.holding?.costPriceCents,
+                            marketValueCents: etf.holding?.marketValueCents,
+                          })}
+                        >
+                          <Pencil className="h-3 w-3" />
+                          编辑
+                        </Button>
                       </TableCell>
                     </TableRow>
                   );
@@ -899,6 +936,15 @@ export function OverviewTab({
           </CardContent>
         </Card>
 
+        {/* ===== AI 解释 + 周度复盘 ===== */}
+        <div className="grid gap-6 lg:grid-cols-2">
+          <AiExplainPanel calculationId={calc?.id} hasResult={hasResult} />
+          <WeeklyReviewPanel calculationId={calc?.id} hasResult={hasResult} />
+        </div>
+
+        {/* ===== 计算历史与回放 ===== */}
+        <CalcHistoryPanel />
+
         {/* ===== 8. 历史记录入口 ===== */}
         <Card className="border-border/60 shadow-sm">
           <CardHeader>
@@ -999,6 +1045,19 @@ export function OverviewTab({
             </DialogFooter>
           </DialogContent>
         </Dialog>
+
+        {/* ===== 持仓编辑对话框 ===== */}
+        <HoldingEditDialog
+          open={holdingEdit.open}
+          onOpenChange={(open) => setHoldingEdit({ open })}
+          etfCode={holdingEdit.etfCode}
+          etfName={holdingEdit.etfName}
+          currentShares={holdingEdit.shares}
+          currentCostPriceCents={holdingEdit.costPriceCents}
+          currentMarketValueCents={holdingEdit.marketValueCents}
+          allEtfs={data.etfs.map((e) => ({ code: e.code, name: e.name }))}
+          onSaved={onRefresh}
+        />
       </div>
     </TooltipProvider>
   );
