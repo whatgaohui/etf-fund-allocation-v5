@@ -418,3 +418,66 @@ export async function getReplays() {
   const res = await fetch('/api/replays');
   return res.json();
 }
+
+export async function calculateTechnicals(etfCode?: string) {
+  const res = await fetch('/api/technical/calc', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ etfCode, useMockData: true }),
+  });
+  return res.json();
+}
+
+export async function getKline(etfCode: string, period: 'daily' | 'weekly' = 'daily') {
+  const res = await fetch(`/api/kline?etfCode=${etfCode}&period=${period}`);
+  return res.json();
+}
+
+export async function runDataJob(jobType: 'quick_refresh' | 'deep_refresh') {
+  const res = await fetch('/api/data-jobs', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jobType }),
+  });
+  return res.json();
+}
+
+export async function getDataJobs() {
+  const res = await fetch('/api/data-jobs');
+  return res.json();
+}
+
+export async function updateReleasePlan(id: string, action: 'pause' | 'resume' | 'reset', reason?: string) {
+  const res = await fetch(`/api/release-plans/${id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action, reason }),
+  });
+  return res.json();
+}
+
+export async function getManualOverrides() {
+  const res = await fetch('/api/manual-overrides');
+  return res.json();
+}
+
+export async function createManualOverride(params: {
+  rule: string;
+  target?: string;
+  beforeValue: any;
+  afterValue: any;
+  reason: string;
+  expiresAt?: string;
+}) {
+  const res = await fetch('/api/manual-overrides', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  return res.json();
+}
+
+export async function deleteManualOverride(id: string) {
+  const res = await fetch(`/api/manual-overrides?id=${id}`, { method: 'DELETE' });
+  return res.json();
+}

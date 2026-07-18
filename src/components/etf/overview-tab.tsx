@@ -91,6 +91,8 @@ import { HoldingEditDialog } from './holding-edit-dialog';
 import { AiExplainPanel } from './ai-explain-panel';
 import { WeeklyReviewPanel } from './weekly-review-panel';
 import { CalcHistoryPanel } from './calc-history-panel';
+import { ReleasePlanManagement } from './release-plan-management';
+import { DataJobPanel } from './data-job-panel';
 
 export function OverviewTab({
   data,
@@ -755,68 +757,8 @@ export function OverviewTab({
             </CardContent>
           </Card>
 
-          {/* ===== 释放计划 ===== */}
-          <Card className="border-border/60 shadow-sm">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <PiggyBank className="h-5 w-5 text-violet-600" />
-                释放计划
-              </CardTitle>
-              <CardDescription>QDII 挂起池与再平衡备用金释放进度</CardDescription>
-            </CardHeader>
-            <CardContent>
-              {data.releasePlans.length > 0 ? (
-                <div className="space-y-3">
-                  {data.releasePlans.map((plan) => {
-                    const progress = ((plan.weeksTotal - plan.weeksRemaining) / plan.weeksTotal) * 100;
-                    return (
-                      <div key={plan.id} className="rounded-md border border-border/40 p-3">
-                        <div className="flex items-center justify-between mb-2">
-                          <div>
-                            <div className="flex items-center gap-2">
-                              <span className="font-medium text-sm">{plan.accountName}</span>
-                              <Badge
-                                variant="outline"
-                                className={
-                                  plan.state === 'releasing' ? 'text-sky-600' :
-                                  plan.state === 'completed' ? 'text-emerald-600' :
-                                  plan.state === 'paused' ? 'text-amber-600' :
-                                  'text-muted-foreground'
-                                }
-                              >
-                                {plan.state === 'releasing' ? '释放中' : plan.state === 'completed' ? '已完成' : plan.state === 'paused' ? '已暂停' : '空闲'}
-                              </Badge>
-                            </div>
-                            {plan.assignedAsset && (
-                              <span className="text-xs text-muted-foreground font-mono">{plan.assignedAsset}</span>
-                            )}
-                          </div>
-                          <span className="font-mono text-sm font-semibold">{formatCurrency(plan.balanceCents)}</span>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <Progress value={progress} className="h-1.5 flex-1" />
-                          <span className="text-xs text-muted-foreground font-mono whitespace-nowrap">
-                            {plan.weeksTotal - plan.weeksRemaining}/{plan.weeksTotal} 周
-                          </span>
-                        </div>
-                        <div className="mt-1.5 flex items-center justify-between text-xs text-muted-foreground">
-                          <span>每周计划: {formatYuan(plan.weeklyPlannedCents)}</span>
-                          {plan.consecutiveSuspendWeeks >= 4 && (
-                            <span className="text-amber-600">⚠ 连续挂起 {plan.consecutiveSuspendWeeks} 周</span>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div className="flex flex-col items-center justify-center py-8 text-center">
-                  <PiggyBank className="h-6 w-6 text-muted-foreground/40 mb-2" />
-                  <p className="text-xs text-muted-foreground">暂无释放计划</p>
-                </div>
-              )}
-            </CardContent>
-          </Card>
+          {/* ===== 释放计划管理 ===== */}
+          <ReleasePlanManagement data={data} onRefresh={onRefresh} />
         </div>
 
         {/* ===== 7. 执行确认与成交回填 ===== */}
@@ -935,6 +877,9 @@ export function OverviewTab({
             )}
           </CardContent>
         </Card>
+
+        {/* ===== 数据刷新任务 ===== */}
+        <DataJobPanel />
 
         {/* ===== AI 解释 + 周度复盘 ===== */}
         <div className="grid gap-6 lg:grid-cols-2">
