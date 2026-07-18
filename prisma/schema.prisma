@@ -1,0 +1,333 @@
+// V5.0 ETF 自动化监控与资金调拨辅助系统 - Prisma Schema
+// 金额统一使用整数分（cents），避免浮点累计误差
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ============ 策略版本与快照 ============
+
+model StrategyVersion {
+  id           String   @id @default(cuid())
+  version      String   @unique // e.g. "V5.0"
+  status       String   @default("draft") // draft | active | retired
+  parameters   String   // JSON: target ratios, thresholds, weekly budget, etc.
+  docRef       String?  // 策略文档引用
+  effectiveAt  DateTime?
+  confirmedBy  String   @default("owner")
+  createReason String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  calculations Calculation[]
+  snapshots    CalculationSnapshot[]
+  overrides    ManualOverride[]
+  replays      ReplayRun[]
+
+  @@index([status])
+}
+
+model CalculationSnapshot {
+  id              String   @id @default(cuid())
+  strategyVersionId String
+  strategyVersion StrategyVersion @relation(fields: [strategyVersionId], references: [id])
+  holdingsHash    String
+  cashHash        String
+  marketHash      String
+  frozenAt        DateTime @default(now())
+  holdingsJson    String   // 持仓快照
+  cashJson        String   // 现金快照
+  marketJson      String   // 行情快照
+
+  calculations    Calculation[]
+
+  @@index([strategyVersionId])
+}
+
+model Calculation {
+  id              String   @id @default(cuid())
+  strategyVersionId String
+  strategyVersion StrategyVersion @relation(fields: [strategyVersionId], references: [id])
+  snapshotId      String?
+  snapshot        CalculationSnapshot? @relation(fields: [snapshotId], references: [id])
+  weekKey         String   // e.g. "2026-W29"
+  status          String   @default("draft") // draft|calculating|blocked|ready_for_review|confirmed|rejected|partially_executed|executed|expired|cancelled|reconciled
+  resultJson      String?  // 完整结构化结果
+  auditJson       String?  // 审计中间值
+  conservationOk  Boolean?
+  blockReasons    String?  // JSON array of block reasons
+  traceId         String   @default(cuid())
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  executionOrders ExecutionOrder[]
+  replays         ReplayRun[]
+
+  @@index([weekKey])
+  @@index([status])
+}
+
+// ============ 现金账本 ============
+
+model CashAccount {
+  id               String   @id @default(cuid())
+  accountType      String   @unique // daily_cash|weekly_unallocated_cash|rebalance_equity_reserve|qdii_suspense_1|qdii_suspense_2|manual_cash|weekly_contribution_committed
+  accountName      String
+  assignedAsset    String?  // 关联的 ETF code（QDII 挂起池专属）
+  openingBalance   Int      @default(0) // 期初（分）
+  currentBalance   Int      @default(0) // 当前余额（分）
+  status           String   @default("active") // active|frozen|closed
+  description      String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  ledgerDebit      CashLedgerEntry[] @relation("CashLedgerDebit")
+  ledgerCredit     CashLedgerEntry[] @relation("CashLedgerCredit")
+  releasePlans     ReleasePlan[]
+
+  @@index([accountType])
+}
+
+model CashLedgerEntry {
+  id            String   @id @default(cuid())
+  debitAccountId  String
+  debitAccount   CashAccount @relation("CashLedgerDebit", fields: [debitAccountId], references: [id])
+  creditAccountId String
+  creditAccount  CashAccount @relation("CashLedgerCredit", fields: [creditAccountId], references: [id])
+  amount        Int      // 分
+  sourceEvent   String   // calculation|fill|manual_adjust|reversal|contribution|release
+  referenceId   String?  // calculation_id / fill_id / override_id
+  referenceType String?  // calculation|execution_fill|manual_override
+  memo          String?
+  reversalOf    String?  // 冲正原流水 id
+  occurredAt    DateTime @default(now())
+  createdAt     DateTime @default(now())
+
+  @@index([debitAccountId])
+  @@index([creditAccountId])
+  @@index([referenceId])
+}
+
+// ============ 释放计划（QDII 挂起 & 再平衡备用金） ============
+
+model ReleasePlan {
+  id              String   @id @default(cuid())
+  planType        String   // qdii_release | rebalance_release
+  accountId       String
+  account         CashAccount @relation(fields: [accountId], references: [id])
+  assignedAsset   String?  // ETF code
+  state           String   @default("idle") // idle|releasing|paused|completed
+  weeksTotal      Int      @default(8)
+  weeksRemaining  Int      @default(8)
+  balance         Int      @default(0) // 分
+  weeklyPlanned   Int      @default(0) // 分
+  consecutiveSuspendWeeks Int @default(0)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([accountId])
+  @@index([state])
+}
+
+// ============ 执行单与成交回填 ============
+
+model ExecutionOrder {
+  id              String   @id @default(cuid())
+  calculationId   String
+  calculation     Calculation @relation(fields: [calculationId], references: [id])
+  etfCode         String
+  etfName         String
+  side            String   // buy | sell
+  plannedAmount   Int      // 分
+  plannedShares   Int      // 份
+  plannedPrice    Int?     // 分
+  bucket          String   // basic | enhanced | release | rebalance
+  mode            String   @default("immediate") // immediate|staged|wait_pullback|base_only
+  status          String   @default("pending") // pending|confirmed|rejected|partially_executed|executed|cancelled|expired
+  rejectReason    String?
+  plannedDate     DateTime?
+  expiresAt       DateTime?
+  idempotencyKey  String   @unique
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  fills           ExecutionFill[]
+
+  @@index([calculationId])
+  @@index([status])
+}
+
+model ExecutionFill {
+  id              String   @id @default(cuid())
+  orderId         String
+  order           ExecutionOrder @relation(fields: [orderId], references: [id])
+  price           Int      // 分
+  shares          Int      // 份
+  amount          Int      // 分
+  fee             Int      @default(0) // 分
+  status          String   @default("filled") // filled|partial|cancelled
+  executedAt      DateTime @default(now())
+  idempotencyKey  String   @unique
+  memo            String?
+  createdAt       DateTime @default(now())
+
+  @@index([orderId])
+}
+
+// ============ 人工覆盖 ============
+
+model ManualOverride {
+  id              String   @id @default(cuid())
+  strategyVersionId String?
+  strategyVersion StrategyVersion? @relation(fields: [strategyVersionId], references: [id])
+  rule            String   // 被覆盖的规则名
+  target          String?  // ETF code 或 account
+  beforeValue     String   // JSON
+  afterValue      String   // JSON
+  reason          String
+  effectiveAt     DateTime @default(now())
+  expiresAt       DateTime?
+  confirmedBy     String   @default("owner")
+  createdAt       DateTime @default(now())
+
+  @@index([rule])
+}
+
+// ============ 回放 ============
+
+model ReplayRun {
+  id                  String   @id @default(cuid())
+  sourceCalculationId String?
+  sourceCalculation   Calculation? @relation(fields: [sourceCalculationId], references: [id])
+  strategyVersionId   String
+  strategyVersion     StrategyVersion @relation(fields: [strategyVersionId], references: [id])
+  resultJson          String
+  diffJson            String?
+  createdAt           DateTime @default(now())
+
+  @@index([strategyVersionId])
+}
+
+// ============ ETF 配置与持仓 ============
+
+model Etf {
+  code          String   @id // 510300 / 510880 / 159915 / 513100 / 513500 / 588000
+  name          String
+  category      String   // a_share_broad | dividend | overseas_qdii | tech
+  market        String   @default("CN") // CN | HK | US
+  isQdii        Boolean  @default(false)
+  underlyingIndex String? // 底层指数代码
+  lotSize       Int      @default(100) // 最小交易单位
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  holdings      Holding[]
+  marketData    MarketData[]
+  technicalState TechnicalState[]
+}
+
+model Holding {
+  id            String   @id @default(cuid())
+  etfCode       String
+  etf           Etf      @relation(fields: [etfCode], references: [code])
+  shares        Int      @default(0)
+  costPriceCents Int     @default(0) // 持仓成本（分）
+  marketValueCents Int   @default(0) // 当前市值（分）
+  snapshotWeek  String?  // 录入批次周
+  source        String   @default("manual") // manual|ocr|fill
+  confirmedAt   DateTime?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([etfCode])
+}
+
+model MarketData {
+  id            String   @id @default(cuid())
+  etfCode       String
+  etf           Etf      @relation(fields: [etfCode], references: [code])
+  priceCents    Int      // 最新价（分）
+  prevCloseCents Int     // 昨收
+  changePct     Float    @default(0) // 涨跌幅 %
+  peTtm         Float?   // PE
+  pb            Float?   // PB
+  dividendYield Float?   // 股息率 %
+  premiumPct    Float?   @default(0) // 溢价率 % (QDII)
+  navPremiumPct Float?   // 净值溢价
+  valuationPct  Float?   // 估值分位 0-100
+  valuationMethod String? // pe_positive|pb_conservative|dividend_reverse|qdii_underlying|a500_proxy
+  asOf          DateTime @default(now())
+  qualityStatus String   @default("valid") // valid|degraded|stale|conflict|missing
+  qualityReason String?
+  source        String   @default("mock")
+  createdAt     DateTime @default(now())
+
+  @@index([etfCode])
+  @@index([asOf])
+}
+
+model TechnicalState {
+  id              String   @id @default(cuid())
+  etfCode         String
+  etf             Etf      @relation(fields: [etfCode], references: [code])
+  weekKey         String
+  macdDaily       Float?   // 日线 MACD
+  macdSignalDaily Float?
+  macdHistDaily   Float?
+  macdWeekly      Float?   // 周线 MACD
+  macdSignalWeekly Float?
+  macdHistWeekly  Float?
+  ma20w           Float?   // 20周均线
+  ma40w           Float?   // 40周均线
+  weeklyAtomic    String?  // gold_cross|dead_cross|above_ma|below_ma|none
+  dailyAtomic     String?  // confirm_up|confirm_down|divergence|none
+  finalClassification String? // strong|conflict|very_weak|improving|weak|neutral|unavailable
+  coefficient     Float    @default(1.0) // 技术系数
+  executionMode   String?  // immediate|staged|wait_pullback|base_only
+  asOf            DateTime @default(now())
+  createdAt       DateTime @default(now())
+
+  @@index([etfCode])
+  @@index([weekKey])
+}
+
+// ============ 数据刷新任务 ============
+
+model DataJob {
+  id            String   @id @default(cuid())
+  jobType       String   // quick_refresh | deep_refresh
+  status        String   @default("pending") // pending|running|succeeded|failed|partial|cancelled
+  stepsTotal    Int      @default(0)
+  stepsDone     Int      @default(0)
+  stepsFailed   Int      @default(0)
+  startedAt     DateTime?
+  finishedAt    DateTime?
+  durationMs    Int?
+  traceId       String   @default(cuid())
+  resultJson    String?  // 分项结果
+  error         String?
+  createdAt     DateTime @default(now())
+
+  @@index([status])
+}
+
+// ============ 审计日志 ============
+
+model AuditLog {
+  id            String   @id @default(cuid())
+  action        String   // strategy_activate|calculation_run|order_confirm|fill_record|override_create|ledger_adjust
+  entityType    String
+  entityId      String
+  traceId       String?
+  actor         String   @default("owner")
+  payloadJson   String?
+  createdAt     DateTime @default(now())
+
+  @@index([action])
+  @@index([entityType, entityId])
+}
