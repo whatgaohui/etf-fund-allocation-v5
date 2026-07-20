@@ -271,7 +271,7 @@ function SectionCard({
 }
 
 // ---------------------------------------------------------------------------
-// Controlled-edit button (mock)
+// Controlled-edit button
 // ---------------------------------------------------------------------------
 
 function ControlledEditButton({ field }: { field: string }) {

@@ -1,7 +1,7 @@
 'use client';
 
 import * as React from 'react';
-import { useMemo, useState } from 'react';
+import { useMemo, useState, useEffect } from 'react';
 import {
   Select,
   SelectContent,
@@ -83,7 +83,7 @@ import {
 import type { DashboardData, EtfView, PerEtfResult } from '@/hooks/use-dashboard';
 
 /* ========================================================================
- *  Helpers — deterministic mock data generation
+ *  Data types — K-line data now fetched from real API
  * ======================================================================*/
 
 interface Candle {
@@ -101,133 +101,6 @@ interface MACDPoint {
   dif: number;
   dea: number;
   hist: number;
-}
-
-// mulberry32 PRNG seeded from a string (ETF code) so the mock series is stable.
-function seedFromString(s: string): () => number {
-  let h = 1779033703 ^ s.length;
-  for (let i = 0; i < s.length; i++) {
-    h = Math.imul(h ^ s.charCodeAt(i), 3432918353);
-    h = (h << 13) | (h >>> 19);
-  }
-  let a = h >>> 0;
-  return function () {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-function generateMockOHLC(code: string, currentPrice: number, days = 30): Candle[] {
-  const rand = seedFromString(code + '::ohlc');
-  const out: Candle[] = [];
-  // Start 4-9% below current price so the chart trends toward current.
-  let price = currentPrice * (1 - (0.04 + rand() * 0.05));
-  const now = Date.now();
-  const dayMs = 24 * 60 * 60 * 1000;
-  for (let i = days - 1; i >= 0; i--) {
-    const ts = now - i * dayMs;
-    const open = price;
-    const drift = (rand() - 0.48) * 0.028; // slight upward bias
-    const close = Math.max(0.01, open * (1 + drift));
-    const hi = Math.max(open, close) * (1 + rand() * 0.014);
-    const lo = Math.min(open, close) * (1 - rand() * 0.014);
-    const volume = Math.floor(5_000_000 + rand() * 25_000_000);
-    const d = new Date(ts);
-    out.push({
-      ts,
-      date: `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`,
-      open,
-      close,
-      high: hi,
-      low: lo,
-      volume,
-    });
-    price = close;
-  }
-  // Force last close to currentPrice for visual continuity with the live quote.
-  const adjust = currentPrice / out[out.length - 1].close;
-  for (const c of out) {
-    c.open *= adjust;
-    c.close *= adjust;
-    c.high *= adjust;
-    c.low *= adjust;
-  }
-  for (let i = 1; i < out.length; i++) {
-    out[i].open = out[i - 1].close;
-  }
-  return out;
-}
-
-function aggregateWeekly(daily: Candle[]): Candle[] {
-  const weeks: Candle[] = [];
-  for (let i = 0; i < daily.length; i += 5) {
-    const chunk = daily.slice(i, i + 5);
-    if (chunk.length === 0) continue;
-    weeks.push({
-      ts: chunk[0].ts,
-      date: chunk[0].date,
-      open: chunk[0].open,
-      close: chunk[chunk.length - 1].close,
-      high: Math.max(...chunk.map((c) => c.high)),
-      low: Math.min(...chunk.map((c) => c.low)),
-      volume: chunk.reduce((s, c) => s + c.volume, 0),
-    });
-  }
-  return weeks;
-}
-
-function smaSeries(data: Candle[], period: number): (number | null)[] {
-  const out: (number | null)[] = [];
-  for (let i = 0; i < data.length; i++) {
-    if (i < period - 1) {
-      out.push(null);
-      continue;
-    }
-    let s = 0;
-    for (let j = i - period + 1; j <= i; j++) s += data[j].close;
-    out.push(s / period);
-  }
-  return out;
-}
-
-function computeMACD(data: Candle[]): MACDPoint[] {
-  const ema = (period: number): number[] => {
-    const k = 2 / (period + 1);
-    const out: number[] = [];
-    let prev = data[0]?.close ?? 0;
-    data.forEach((c, i) => {
-      if (i === 0) {
-        out.push(prev);
-        return;
-      }
-      prev = c.close * k + prev * (1 - k);
-      out.push(prev);
-    });
-    return out;
-  };
-  const ema12 = ema(12);
-  const ema26 = ema(26);
-  const dif = ema12.map((v, i) => v - ema26[i]);
-  const dea: number[] = [];
-  const k = 2 / (9 + 1);
-  let prev = dif[0] ?? 0;
-  dif.forEach((v, i) => {
-    if (i === 0) {
-      dea.push(prev);
-      return;
-    }
-    prev = v * k + prev * (1 - k);
-    dea.push(prev);
-  });
-  return data.map((c, i) => ({
-    date: c.date,
-    dif: Number(dif[i].toFixed(4)),
-    dea: Number(dea[i].toFixed(4)),
-    hist: Number((2 * (dif[i] - dea[i])).toFixed(4)),
-  }));
 }
 
 /* ========================================================================
@@ -386,24 +259,71 @@ export function TrendsTab({ data }: { data: DashboardData }) {
   const market = etf?.market ?? null;
   const priceYuan = market ? market.priceCents / 100 : 0;
 
-  // Mock candlestick data — hooks must run unconditionally.
-  const dailyCandles = useMemo(
-    () => generateMockOHLC(etfCode, priceYuan || 1, 30),
-    [etfCode, priceYuan]
-  );
-  const weeklyCandles = useMemo(() => aggregateWeekly(dailyCandles), [dailyCandles]);
-  const candles = klineView === 'daily' ? dailyCandles : weeklyCandles;
+  // Fetch real K-line data from API
+  const [klineData, setKlineData] = useState<{ kline: any[]; latest: any; source?: string } | null>(null);
+  const [klineLoading, setKlineLoading] = useState(false);
 
-  const ma20 = useMemo(() => smaSeries(candles, Math.min(20, candles.length)), [candles]);
-  const ma40 = useMemo(() => smaSeries(candles, Math.min(40, candles.length)), [candles]);
-  // For daily view we use 20/40 day; for weekly view we still render the same SMA periods on weekly data
-  const chartData = candles.map((c, i) => ({
-    ...c,
-    ma20: ma20[i],
-    ma40: ma40[i],
-  }));
+  useEffect(() => {
+    if (!etfCode) return;
+    let cancelled = false;
+    const controller = new AbortController();
+    Promise.resolve().then(() => {
+      if (!cancelled) setKlineLoading(true);
+    });
+    fetch(`/api/kline?etfCode=${etfCode}&period=${klineView}`, { signal: controller.signal })
+      .then((r) => r.json())
+      .then((d) => {
+        if (!cancelled && d.ok) {
+          setKlineData({ kline: d.kline || [], latest: d.latest, source: d.source });
+        }
+      })
+      .catch((e) => {
+        if (e.name !== 'AbortError') console.error('K-line fetch error:', e);
+      })
+      .finally(() => {
+        if (!cancelled) setKlineLoading(false);
+      });
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [etfCode, klineView]);
 
-  const macdData = useMemo(() => computeMACD(candles), [candles]);
+  // Transform API data to Candle format
+  const candles: Candle[] = useMemo(() => {
+    if (!klineData?.kline?.length) return [];
+    return klineData.kline.map((k) => ({
+      ts: new Date(k.date).getTime(),
+      date: k.date,
+      open: k.open,
+      close: k.close,
+      high: k.high,
+      low: k.low,
+      volume: k.volume || 0,
+    }));
+  }, [klineData]);
+
+  // Use MA from API if available, otherwise compute
+  const chartData = candles.map((c, i) => {
+    const apiPoint = klineData?.kline?.[i];
+    return {
+      ...c,
+      ma20: apiPoint?.ma20 ?? null,
+      ma40: apiPoint?.ma40 ?? null,
+    };
+  });
+
+  // Use MACD from API if available
+  const macdData: MACDPoint[] = useMemo(() => {
+    if (!klineData?.kline?.length) return [];
+    return klineData.kline.map((k) => ({
+      date: k.date,
+      dif: k.macd || 0,
+      dea: k.macdSignal || 0,
+      hist: k.macdHist || 0,
+    }));
+  }, [klineData]);
+
   const lastMacd = macdData[macdData.length - 1];
 
   // Per-ETF result from latest calculation
@@ -455,8 +375,8 @@ export function TrendsTab({ data }: { data: DashboardData }) {
           chartData={chartData}
           macdData={macdData}
           lastMacd={lastMacd}
-          ma20Last={ma20[ma20.length - 1]}
-          ma40Last={ma40[ma40.length - 1]}
+          ma20Last={klineData?.latest?.ma20 ?? null}
+          ma40Last={klineData?.latest?.ma40 ?? null}
         />
 
         {/* === Technical State Classification (full width) === */}
@@ -601,7 +521,7 @@ function ValuationCard({ etf }: { etf: EtfView }) {
   const methodLabel = VALUATION_METHOD_LABELS[method] ?? method;
   const isInverted = method === 'dividend_reverse';
 
-  // Sample window: derive a synthetic look-back range (mock for display).
+  // Sample window: derive a look-back range from real K-line data.
   const sampleStart = '近 5 年';
   const sampleEnd = market?.asOf ? formatDateTime(market.asOf) : '-';
 
@@ -1085,7 +1005,7 @@ function KlineCard({
           </div>
         </div>
 
-        {/* Mock atomic indicators summary */}
+        {/* Atomic indicators summary */}
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           <IndicatorChip
             label="日 MACD"

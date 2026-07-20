@@ -1,15 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
-import { generateMockKLine, calculateTechnicalIndicators } from '@/lib/v5/technical';
+import { fetchKLine } from '@/lib/v5/market-data';
+import { calculateTechnicalIndicators } from '@/lib/v5/technical';
 import { getWeekKey } from '@/lib/v5/engine';
 
 export const dynamic = 'force-dynamic';
 
-// POST: 计算并保存技术指标
+// POST: 计算并保存技术指标（使用真实 K 线数据）
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json().catch(() => ({}));
-    const { etfCode, useMockData = true } = body as { etfCode?: string; useMockData?: boolean };
+    const { etfCode } = body as { etfCode?: string };
 
     const etfs = etfCode
       ? [await db.etf.findUnique({ where: { code: etfCode } })].filter(Boolean)
@@ -20,29 +21,23 @@ export async function POST(req: NextRequest) {
     for (const etf of etfs) {
       if (!etf) continue;
 
-      // 获取最新行情价格
-      const latestMd = await db.marketData.findFirst({
-        where: { etfCode: etf.code },
-        orderBy: { asOf: 'desc' },
-      });
+      // 获取真实 K 线数据（250 天日线）
+      const kline = await fetchKLine(etf.code, 'daily', 250);
 
-      if (!latestMd) {
-        results.push({ etfCode: etf.code, error: '无行情数据' });
+      if (kline.length < 60) {
+        results.push({ etfCode: etf.code, etfName: etf.name, error: `K线数据不足: ${kline.length} 条` });
         continue;
       }
 
-      const currentPrice = latestMd.priceCents / 100;
-
-      // 生成或获取 K 线数据
-      const kline = generateMockKLine(etf.code, currentPrice, 120);
       const closes = kline.map((k) => k.close);
       const dates = kline.map((k) => k.date);
+      const currentPrice = closes[closes.length - 1];
 
       // 计算技术指标
       const indicators = calculateTechnicalIndicators(closes, dates, currentPrice);
 
       if (!indicators) {
-        results.push({ etfCode: etf.code, error: 'K线数据不足' });
+        results.push({ etfCode: etf.code, etfName: etf.name, error: '技术指标计算失败' });
         continue;
       }
 
@@ -93,6 +88,8 @@ export async function POST(req: NextRequest) {
         ma20w: indicators.ma20w,
         ma40w: indicators.ma40w,
         klinePoints: kline.length,
+        currentPrice,
+        source: 'eastmoney',
       });
     }
 
@@ -101,11 +98,11 @@ export async function POST(req: NextRequest) {
         action: 'technical_calc',
         entityType: 'technical_state',
         entityId: etfCode || 'all',
-        payloadJson: JSON.stringify({ count: results.length, useMockData }),
+        payloadJson: JSON.stringify({ count: results.length, source: 'eastmoney' }),
       },
     });
 
-    return NextResponse.json({ ok: true, results });
+    return NextResponse.json({ ok: true, results, source: 'eastmoney' });
   } catch (e) {
     const error = e instanceof Error ? e.message : String(e);
     console.error('Technical calc error:', error);

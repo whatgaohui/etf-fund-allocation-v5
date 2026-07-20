@@ -423,7 +423,7 @@ export async function calculateTechnicals(etfCode?: string) {
   const res = await fetch('/api/technical/calc', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ etfCode, useMockData: true }),
+    body: JSON.stringify({ etfCode }),
   });
   return res.json();
 }

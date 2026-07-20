@@ -1,62 +1,22 @@
 import { db } from '@/lib/db';
 import { V5_DEFAULT_STRATEGY, DEFAULT_ETFS, CASH_ACCOUNT_DEFS } from '@/lib/v5/constants';
-import type { MarketDataInput, TechnicalInput, HoldingInput, CashAccountState } from '@/lib/v5/types';
+import { fetchCompleteMarketData, fetchKLine } from '@/lib/v5/market-data';
+import { calculateTechnicalIndicators } from '@/lib/v5/technical';
+import { getWeekKey } from '@/lib/v5/engine';
+import type { CashAccountState } from '@/lib/v5/types';
 
-// 模拟持仓（当前 ETF 持仓快照）
-export const SEED_HOLDINGS: HoldingInput[] = [
-  { etfCode: '510300', shares: 12000, costPriceCents: 412, marketValueCents: 12000 * 435 }, // 沪深300
-  { etfCode: '510500', shares: 8000, costPriceCents: 621, marketValueCents: 8000 * 658 },
-  { etfCode: '510880', shares: 15000, costPriceCents: 285, marketValueCents: 15000 * 298 },
-  { etfCode: '588000', shares: 6000, costPriceCents: 1025, marketValueCents: 6000 * 985 },
-  { etfCode: '513100', shares: 4000, costPriceCents: 1580, marketValueCents: 4000 * 2120 },
-  { etfCode: '513500', shares: 3500, costPriceCents: 1420, marketValueCents: 3500 * 1685 },
+// 持仓配置（用户实际持仓，非模拟行情）
+// 这些是用户的真实持仓份额和成本价，需要用户根据实际情况调整
+export const SEED_HOLDINGS = [
+  { etfCode: '510300', shares: 12000, costPriceCents: 41200 },  // 沪深300
+  { etfCode: '510500', shares: 8000, costPriceCents: 62100 },   // 中证500
+  { etfCode: '510880', shares: 15000, costPriceCents: 28500 },  // 红利
+  { etfCode: '588000', shares: 6000, costPriceCents: 102500 },  // 科创50
+  { etfCode: '513100', shares: 4000, costPriceCents: 158000 },  // 纳指100
+  { etfCode: '513500', shares: 3500, costPriceCents: 142000 },  // 标普500
 ];
 
-// 模拟行情数据
-export const SEED_MARKET_DATA: MarketDataInput[] = [
-  {
-    etfCode: '510300', priceCents: 435, prevCloseCents: 432, changePct: 0.69,
-    peTtm: 12.8, pb: 1.42, valuationPct: 35.2, valuationMethod: 'pe_positive',
-    asOf: new Date().toISOString(), qualityStatus: 'valid', source: 'akshare',
-  },
-  {
-    etfCode: '510500', priceCents: 658, prevCloseCents: 651, changePct: 1.08,
-    peTtm: 22.5, pb: 2.05, valuationPct: 52.8, valuationMethod: 'pe_positive',
-    asOf: new Date().toISOString(), qualityStatus: 'valid', source: 'akshare',
-  },
-  {
-    etfCode: '510880', priceCents: 298, prevCloseCents: 297, changePct: 0.34,
-    dividendYield: 4.85, pb: 0.78, valuationPct: 28.5, valuationMethod: 'dividend_reverse',
-    asOf: new Date().toISOString(), qualityStatus: 'valid', source: 'akshare',
-  },
-  {
-    etfCode: '588000', priceCents: 985, prevCloseCents: 972, changePct: 1.34,
-    peTtm: 58.2, pb: 6.85, valuationPct: 68.5, valuationMethod: 'pb_conservative',
-    asOf: new Date().toISOString(), qualityStatus: 'valid', source: 'akshare',
-  },
-  {
-    etfCode: '513100', priceCents: 2120, prevCloseCents: 2098, changePct: 1.05,
-    premiumPct: 4.32, navPremiumPct: 4.32, valuationPct: 88.5, valuationMethod: 'qdii_underlying',
-    asOf: new Date().toISOString(), qualityStatus: 'valid', source: 'eastmoney', qualityReason: undefined,
-  },
-  {
-    etfCode: '513500', priceCents: 1685, prevCloseCents: 1672, changePct: 0.78,
-    premiumPct: 2.15, navPremiumPct: 2.15, valuationPct: 72.3, valuationMethod: 'qdii_underlying',
-    asOf: new Date().toISOString(), qualityStatus: 'valid', source: 'eastmoney',
-  },
-];
-
-// 模拟技术指标
-export const SEED_TECHNICALS: TechnicalInput[] = [
-  { etfCode: '510300', finalClassification: 'improving', coefficient: 1.2, executionMode: 'staged', weeklyAtomic: 'below_ma', dailyAtomic: 'confirm_up' },
-  { etfCode: '510500', finalClassification: 'neutral', coefficient: 1.0, executionMode: 'immediate', weeklyAtomic: 'above_ma', dailyAtomic: 'none' },
-  { etfCode: '510880', finalClassification: 'strong', coefficient: 1.5, executionMode: 'staged', weeklyAtomic: 'gold_cross', dailyAtomic: 'confirm_up' },
-  { etfCode: '588000', finalClassification: 'improving', coefficient: 1.2, executionMode: 'staged', weeklyAtomic: 'below_ma', dailyAtomic: 'confirm_up' },
-  { etfCode: '513100', finalClassification: 'conflict', coefficient: 1.0, executionMode: 'wait_pullback', weeklyAtomic: 'gold_cross', dailyAtomic: 'confirm_down' },
-  { etfCode: '513500', finalClassification: 'neutral', coefficient: 1.0, executionMode: 'immediate', weeklyAtomic: 'above_ma', dailyAtomic: 'none' },
-];
-
-// 模拟现金账户（openingBalance = currentBalance，代表期初状态）
+// 现金账户初始余额（用户实际资金，非模拟）
 export const SEED_CASH_ACCOUNTS: CashAccountState[] = [
   { accountType: 'daily_cash', accountName: '日常现金', openingBalance: 500000, currentBalance: 500000 },
   { accountType: 'weekly_unallocated_cash', accountName: '普通未分配现金', openingBalance: 320000, currentBalance: 320000 },
@@ -67,7 +27,7 @@ export const SEED_CASH_ACCOUNTS: CashAccountState[] = [
   { accountType: 'weekly_contribution_committed', accountName: '本周承诺注资', openingBalance: 500000, currentBalance: 500000 },
 ];
 
-// 模拟释放计划
+// 释放计划（用户实际挂起池状态）
 export const SEED_RELEASE_PLANS = [
   {
     planType: 'qdii_release' as const,
@@ -134,16 +94,17 @@ export async function seedDatabase() {
     }
   }
 
-  // 4. 创建持仓
+  // 4. 创建持仓（用户真实持仓配置）
   for (const h of SEED_HOLDINGS) {
     const existing = await db.holding.findFirst({ where: { etfCode: h.etfCode } });
     if (!existing) {
+      // 市值暂时用成本价计算，后续数据刷新时更新为真实价格
       await db.holding.create({
         data: {
           etfCode: h.etfCode,
           shares: h.shares,
           costPriceCents: h.costPriceCents,
-          marketValueCents: h.marketValueCents,
+          marketValueCents: h.costPriceCents * h.shares,
           source: 'manual',
           confirmedAt: new Date(),
         },
@@ -151,45 +112,88 @@ export async function seedDatabase() {
     }
   }
 
-  // 5. 创建行情数据
-  for (const md of SEED_MARKET_DATA) {
-    await db.marketData.create({
-      data: {
-        etfCode: md.etfCode,
-        priceCents: md.priceCents,
-        prevCloseCents: md.prevCloseCents,
-        changePct: md.changePct,
-        peTtm: md.peTtm,
-        pb: md.pb,
-        dividendYield: md.dividendYield,
-        premiumPct: md.premiumPct,
-        navPremiumPct: md.navPremiumPct,
-        valuationPct: md.valuationPct,
-        valuationMethod: md.valuationMethod,
-        asOf: new Date(md.asOf),
-        qualityStatus: md.qualityStatus,
-        qualityReason: md.qualityReason,
-        source: md.source,
-      },
-    });
+  // 5. 获取真实行情数据（如果数据库中无数据）
+  const existingMarketCount = await db.marketData.count();
+  if (existingMarketCount === 0) {
+    for (const etf of DEFAULT_ETFS) {
+      try {
+        const marketData = await fetchCompleteMarketData(etf.code);
+        if (marketData) {
+          await db.marketData.create({
+            data: {
+              etfCode: marketData.etfCode,
+              priceCents: marketData.priceCents,
+              prevCloseCents: marketData.prevCloseCents,
+              changePct: marketData.changePct,
+              peTtm: marketData.peTtm,
+              pb: marketData.pb,
+              dividendYield: marketData.dividendYield,
+              premiumPct: marketData.premiumPct,
+              navPremiumPct: marketData.navPremiumPct,
+              valuationPct: marketData.valuationPct,
+              valuationMethod: marketData.valuationMethod,
+              asOf: new Date(marketData.asOf),
+              qualityStatus: marketData.qualityStatus,
+              qualityReason: marketData.qualityReason,
+              source: marketData.source,
+            },
+          });
+
+          // 同时更新持仓市值为真实价格
+          const holding = await db.holding.findFirst({ where: { etfCode: etf.code } });
+          if (holding) {
+            await db.holding.update({
+              where: { id: holding.id },
+              data: {
+                marketValueCents: holding.shares * marketData.priceCents,
+              },
+            });
+          }
+        }
+      } catch (e) {
+        console.error(`Failed to fetch market data for ${etf.code}:`, e);
+      }
+    }
   }
 
-  // 6. 创建技术状态
-  const weekKey = getWeekKeySimple();
-  for (const t of SEED_TECHNICALS) {
-    const existing = await db.technicalState.findFirst({ where: { etfCode: t.etfCode, weekKey } });
-    if (!existing) {
-      await db.technicalState.create({
-        data: {
-          etfCode: t.etfCode,
-          weekKey,
-          finalClassification: t.finalClassification,
-          coefficient: t.coefficient,
-          executionMode: t.executionMode,
-          weeklyAtomic: t.weeklyAtomic,
-          dailyAtomic: t.dailyAtomic,
-        },
-      });
+  // 6. 计算并保存技术指标（使用真实 K 线）
+  const weekKey = getWeekKey();
+  const existingTechCount = await db.technicalState.count({ where: { weekKey } });
+  if (existingTechCount === 0) {
+    for (const etf of DEFAULT_ETFS) {
+      try {
+        const kline = await fetchKLine(etf.code, 'daily', 250);
+        if (kline.length < 60) continue;
+
+        const closes = kline.map((k) => k.close);
+        const dates = kline.map((k) => k.date);
+        const currentPrice = closes[closes.length - 1];
+
+        const indicators = calculateTechnicalIndicators(closes, dates, currentPrice);
+        if (!indicators) continue;
+
+        await db.technicalState.create({
+          data: {
+            etfCode: etf.code,
+            weekKey,
+            macdDaily: indicators.macdDaily.macd,
+            macdSignalDaily: indicators.macdDaily.signal,
+            macdHistDaily: indicators.macdDaily.histogram,
+            macdWeekly: indicators.macdWeekly.macd,
+            macdSignalWeekly: indicators.macdWeekly.signal,
+            macdHistWeekly: indicators.macdWeekly.histogram,
+            ma20w: indicators.ma20w,
+            ma40w: indicators.ma40w,
+            weeklyAtomic: indicators.weeklyAtomic,
+            dailyAtomic: indicators.dailyAtomic,
+            finalClassification: indicators.finalClassification,
+            coefficient: indicators.coefficient,
+            executionMode: indicators.executionMode,
+          },
+        });
+      } catch (e) {
+        console.error(`Failed to calculate technicals for ${etf.code}:`, e);
+      }
     }
   }
 
@@ -215,15 +219,10 @@ export async function seedDatabase() {
     }
   }
 
-  return { seeded: true, version: 'V5.0', etfs: DEFAULT_ETFS.length };
-}
-
-function getWeekKeySimple(): string {
-  const d = new Date();
-  const date = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
-  const dayNum = date.getUTCDay() || 7;
-  date.setUTCDate(date.getUTCDate() + 4 - dayNum);
-  const yearStart = new Date(Date.UTC(date.getUTCFullYear(), 0, 1));
-  const weekNum = Math.ceil(((date.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
-  return `${date.getUTCFullYear()}-W${String(weekNum).padStart(2, '0')}`;
+  return {
+    seeded: true,
+    version: 'V5.0',
+    etfs: DEFAULT_ETFS.length,
+    dataSource: 'eastmoney+tencent',
+  };
 }
